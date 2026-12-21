@@ -17,6 +17,36 @@ namespace Kawa.Aspire.Tests;
 
 public sealed class KawaAspireDefaultsTests
 {
+    [Theory]
+    [InlineData("grpc")]
+    [InlineData("http/protobuf")]
+    [InlineData("")]
+    public void OtlpConfiguration_BuildsProvidersAndDefaultsRemainIdempotent(string protocol)
+    {
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationManager();
+        configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://localhost:4317";
+        configuration["OTEL_EXPORTER_OTLP_PROTOCOL"] = protocol;
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(configuration);
+        Assert.Same(services, services.AddKawaAspireDefaults(configuration));
+        var registrations = services.Count;
+        Assert.Same(services, services.AddKawaAspireDefaults(configuration));
+        Assert.Equal(registrations, services.Count);
+        using var provider = services.BuildServiceProvider();
+        Assert.NotNull(provider.GetRequiredService<TracerProvider>());
+        Assert.NotNull(provider.GetRequiredService<MeterProvider>());
+    }
+
+    [Fact]
+    public void OtlpConfiguration_RejectsUnsupportedProtocol()
+    {
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationManager();
+        configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://localhost:4317";
+        configuration["OTEL_EXPORTER_OTLP_PROTOCOL"] = "invalid";
+        Assert.Throws<ArgumentException>(() => new ServiceCollection().AddKawaAspireDefaults(configuration));
+    }
+
     [Fact]
     public async Task HealthEndpoints_SeparateReadinessAndLiveness()
     {

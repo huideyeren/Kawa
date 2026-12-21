@@ -204,6 +204,8 @@ Generated client に影響する変更には OpenAPI regression tests を含め�
 
 Public HTTP behavior に影響する変更では、mapper tests と OpenAPI metadata tests の両方を更新してください。
 
+protobuf の生成処理はテストプロセス内でも実行してください。ビルド中の MSBuild 実行はテストのカバレッジ収集対象外です。`KawaProtoSchemaGenerationTask` でソースを生成し、Roslyn でコンパイルして実際のアダプターを呼び出し、各 RPC 形式と DTO 変換を検証します。MagicOnion 生成器のテストプロジェクトにも収集器を設定します。単に行を通すのではなく、プロトコル出力・診断・例外の同一性・リソースの寿命をアサートしてください。
+
 ## Extension Boundaries
 
 将来の RPC、CLI、Worker adapter は、可能な限り `Kawa.Abstractions` と `Kawa.Core` に依存してください。Transport-independent behavior のために `Kawa.Web` に依存してはいけません。

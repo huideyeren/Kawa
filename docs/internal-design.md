@@ -204,6 +204,8 @@ Any change that affects generated clients should include OpenAPI regression test
 
 Any change that affects public HTTP behavior should update both mapper tests and OpenAPI metadata tests.
 
+Protobuf generation must also run inside the test process: MSBuild execution during compilation is outside the coverage collector. Generate source with `KawaProtoSchemaGenerationTask`, compile it with Roslyn, and invoke the resulting adapters to verify all RPC modes and DTO conversions. Keep the coverage collector enabled for the MagicOnion generator test project. Assertions should check protocol output, diagnostics, exception identity and resource lifetime rather than just execute lines.
+
 ## Extension Boundaries
 
 Future RPC, CLI, and Worker adapters should depend on `Kawa.Abstractions` and `Kawa.Core` where possible. They should not depend on `Kawa.Web` for transport-independent behavior.

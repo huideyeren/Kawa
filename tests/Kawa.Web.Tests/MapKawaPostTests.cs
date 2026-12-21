@@ -360,7 +360,29 @@ public sealed class MapKawaPostTests
         Assert.Equal("/api/users", entry.GetProperty("transports")[0].GetProperty("route").GetString());
     }
 
-    private static async Task<IHost> StartOpenApiHostAsync(bool includeRpc = false, bool grouped = false)
+    /// <summary>Unknown future application error categories keep the documented HTTP 500 fallback.</summary>
+    [Fact]
+    public async Task OpenApi_FutureErrorKindMapsToInternalServerError()
+    {
+        using var host = await StartOpenApiHostAsync(futureErrors: true);
+        using var client = host.GetTestClient();
+        using var document = await JsonDocument.ParseAsync(await client.GetStreamAsync(KawaOpenApiDefaults.DocumentUrl));
+        Assert.Equal("Future application failure", document.RootElement.GetProperty("paths")
+            .GetProperty("/future").GetProperty("post").GetProperty("responses").GetProperty("500")
+            .GetProperty("description").GetString());
+    }
+
+    [KawaUseCase("future.error")]
+    [KawaErrorResponse((KawaErrorKind)999, Description = "Future application failure")]
+    private sealed class FutureErrorUseCase : IUseCase<FutureErrorRequest, FutureErrorResponse>
+    {
+        public Task<KawaResult<FutureErrorResponse>> ExecuteAsync(FutureErrorRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(KawaResult<FutureErrorResponse>.Failure(new KawaError((KawaErrorKind)999, "future failure")));
+    }
+    private sealed record FutureErrorRequest(string Message);
+    private sealed record FutureErrorResponse(string Message);
+
+    private static async Task<IHost> StartOpenApiHostAsync(bool includeRpc = false, bool grouped = false, bool futureErrors = false)
     {
         return await new HostBuilder()
             .ConfigureWebHost(webHost =>
@@ -371,6 +393,7 @@ public sealed class MapKawaPostTests
                     services.AddRouting();
                     services.AddKawa();
                     services.AddKawaWeb();
+                    if (futureErrors) services.AddSingleton<IUseCase<FutureErrorRequest, FutureErrorResponse>>(new FutureErrorUseCase());
                     if (includeRpc)
                         services.AddSingleton(KawaUseCaseCatalog.FromUseCaseType(typeof(ConventionalCreateUser)) with
                         {
@@ -390,6 +413,7 @@ public sealed class MapKawaPostTests
                     {
                         if (grouped) endpoints.MapGroup("/api").MapKawaPost<ConventionalCreateUser>("/users");
                         else endpoints.MapKawaPost<ConventionalCreateUser>("/users");
+                        if (futureErrors) endpoints.MapKawaPost<FutureErrorUseCase>("/future");
                         endpoints.MapKawaApiCatalog();
                         endpoints.MapKawaOpenApi();
                     });

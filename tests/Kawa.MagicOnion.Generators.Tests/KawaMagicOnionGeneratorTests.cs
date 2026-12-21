@@ -273,6 +273,28 @@ public sealed class KawaMagicOnionGeneratorTests
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == id);
     }
 
+    /// <summary>Two declarations may not silently overwrite one generated hub.</summary>
+    [Fact]
+    public void Generator_ReportsDuplicateHubDeclarations()
+    {
+        const string source = """
+            using Kawa.Abstractions;
+            using Kawa.MagicOnion;
+            [KawaMagicOnionHub("chat")]
+            public class First : IStreamingHubUseCase<string,string>
+            {
+                public System.Threading.Tasks.Task OnConnectedAsync(IKawaHubSession<string> session, System.Threading.CancellationToken token = default) => throw null!;
+                public System.Threading.Tasks.Task HandleAsync(string message, IKawaHubSession<string> session, System.Threading.CancellationToken token = default) => throw null!;
+                public System.Threading.Tasks.Task OnDisconnectedAsync(IKawaHubSession<string> session, System.Exception? error, System.Threading.CancellationToken token = default) => throw null!;
+            }
+            [KawaMagicOnionHub("chat")] public class Second : First {}
+            """;
+        var compilation = CSharpCompilation.Create("DuplicateHub", [CSharpSyntaxTree.ParseText(source)], References);
+        var result = CSharpGeneratorDriver.Create(new KawaMagicOnionGenerator()).RunGenerators(compilation).GetRunResult();
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == "KAWA5003");
+        Assert.Empty(result.GeneratedTrees);
+    }
+
     private static IReadOnlyList<MetadataReference> References { get; } =
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
         .Split(Path.PathSeparator)

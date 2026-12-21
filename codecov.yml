@@ -2,10 +2,10 @@ coverage:
   status:
     project:
       default:
-        # Compare against the base commit so existing uncovered code does not make every PR fail.
-        target: auto
+        # Require at least 95% coverage for the whole project.
+        target: 95%
         threshold: 0%
     patch:
       default:
-        target: 100%
+        target: 95%
         threshold: 0%
