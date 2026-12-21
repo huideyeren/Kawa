@@ -154,6 +154,10 @@ public sealed class MapKawaPostTests
             .GetProperty("/users")
             .GetProperty("post");
         var responses = operation.GetProperty("responses");
+        foreach (var status in new[] { "412", "429", "499", "503", "504" })
+        {
+            Assert.False(responses.GetProperty(status).TryGetProperty("content", out _));
+        }
 
         Assert.Equal("users.create", operation.GetProperty("operationId").GetString());
         Assert.Equal("Create user", operation.GetProperty("summary").GetString());
@@ -243,6 +247,8 @@ public sealed class MapKawaPostTests
             await client.GetStreamAsync(KawaOpenApiDefaults.ApiCatalogPattern));
 
         var useCase = Assert.Single(document.RootElement.GetProperty("useCases").EnumerateArray());
+        Assert.Equal("http", Assert.Single(useCase.GetProperty("transports").EnumerateArray())
+            .GetProperty("kind").GetString());
         var request = useCase.GetProperty("request");
         var response = useCase.GetProperty("response");
         var errors = useCase.GetProperty("errorResponses");
@@ -327,7 +333,81 @@ public sealed class MapKawaPostTests
             .StartAsync();
     }
 
-    private static async Task<IHost> StartOpenApiHostAsync()
+    /// <summary>Explicit RPC metadata joins actual HTTP mappings in the public catalog.</summary>
+    [Fact]
+    public async Task ApiCatalog_MergesExplicitRpcBindings()
+    {
+        using var host = await StartOpenApiHostAsync(includeRpc: true);
+        using var client = host.GetTestClient();
+        using var document = await JsonDocument.ParseAsync(await client.GetStreamAsync(KawaOpenApiDefaults.ApiCatalogPattern));
+        var entry = Assert.Single(document.RootElement.GetProperty("useCases").EnumerateArray());
+        var transports = entry.GetProperty("transports").EnumerateArray().ToArray();
+        Assert.Equal(2, transports.Length);
+        Assert.Equal("protobuf", transports[0].GetProperty("protocol").GetString());
+        Assert.Equal("Create", transports[0].GetProperty("operation").GetString());
+        Assert.Equal("/users", transports[1].GetProperty("route").GetString());
+        Assert.Equal("POST", transports[1].GetProperty("method").GetString());
+    }
+
+    /// <summary>Catalog routes include the actual MapGroup prefix.</summary>
+    [Fact]
+    public async Task ApiCatalog_RecordsFullGroupedRoute()
+    {
+        using var host = await StartOpenApiHostAsync(grouped: true);
+        using var client = host.GetTestClient();
+        using var document = await JsonDocument.ParseAsync(await client.GetStreamAsync(KawaOpenApiDefaults.ApiCatalogPattern));
+        var entry = Assert.Single(document.RootElement.GetProperty("useCases").EnumerateArray());
+        Assert.Equal("/api/users", entry.GetProperty("transports")[0].GetProperty("route").GetString());
+    }
+
+    /// <summary>Unknown future application error categories keep the documented HTTP 500 fallback.</summary>
+    [Fact]
+    public async Task OpenApi_FutureErrorKindMapsToInternalServerError()
+    {
+        using var host = await StartOpenApiHostAsync(futureErrors: true);
+        using var client = host.GetTestClient();
+        using var document = await JsonDocument.ParseAsync(await client.GetStreamAsync(KawaOpenApiDefaults.DocumentUrl));
+        Assert.Equal("Future application failure", document.RootElement.GetProperty("paths")
+            .GetProperty("/future").GetProperty("post").GetProperty("responses").GetProperty("500")
+            .GetProperty("description").GetString());
+    }
+
+    [KawaUseCase("future.error")]
+    [KawaErrorResponse((KawaErrorKind)999, Description = "Future application failure")]
+    private sealed class FutureErrorUseCase : IUseCase<FutureErrorRequest, FutureErrorResponse>
+    {
+        public Task<KawaResult<FutureErrorResponse>> ExecuteAsync(FutureErrorRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(KawaResult<FutureErrorResponse>.Failure(new KawaError((KawaErrorKind)999, "future failure")));
+    }
+    private sealed record FutureErrorRequest(string Message);
+    private sealed record FutureErrorResponse(string Message);
+
+    /// <summary>Legacy endpoint metadata may omit transport bindings or declare a non-HTTP binding.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("grpc")]
+    public async Task ApiCatalog_PreservesLegacyEndpointBindings(string? transport)
+    {
+        using var host = await StartOpenApiHostAsync(includeLegacyMetadata: true, legacyTransport: transport);
+        using var client = host.GetTestClient();
+        using var document = await JsonDocument.ParseAsync(await client.GetStreamAsync(KawaOpenApiDefaults.ApiCatalogPattern));
+        var entry = Assert.Single(document.RootElement.GetProperty("useCases").EnumerateArray());
+        var bindings = entry.GetProperty("transports").EnumerateArray().ToArray();
+        var http = Assert.Single(bindings, item => item.GetProperty("kind").GetString() == "http");
+        Assert.Equal("/users", http.GetProperty("route").GetString());
+        if (transport is null) Assert.Single(bindings);
+        else
+        {
+            Assert.Equal(2, bindings.Length);
+            var rpc = Assert.Single(bindings, item => item.GetProperty("kind").GetString() == "grpc");
+            Assert.Equal("Legacy", rpc.GetProperty("service").GetString());
+            Assert.Equal("protobuf", rpc.GetProperty("protocol").GetString());
+            Assert.False(rpc.TryGetProperty("route", out _));
+        }
+    }
+
+    private static async Task<IHost> StartOpenApiHostAsync(bool includeRpc = false, bool grouped = false, bool futureErrors = false,
+        bool includeLegacyMetadata = false, string? legacyTransport = null)
     {
         return await new HostBuilder()
             .ConfigureWebHost(webHost =>
@@ -338,6 +418,13 @@ public sealed class MapKawaPostTests
                     services.AddRouting();
                     services.AddKawa();
                     services.AddKawaWeb();
+                    if (futureErrors) services.AddSingleton<IUseCase<FutureErrorRequest, FutureErrorResponse>>(new FutureErrorUseCase());
+                    if (includeRpc)
+                        services.AddSingleton(KawaUseCaseCatalog.FromUseCaseType(typeof(ConventionalCreateUser)) with
+                        {
+                            Transports = [new("grpc") { Protocol = "protobuf", Service = "Users", Operation = "Create" }],
+                        });
+
                     services.AddSingleton<
                         IUseCase<ConventionalCreateUser.Request, ConventionalCreateUser.Response>,
                         ConventionalCreateUser>();
@@ -349,7 +436,16 @@ public sealed class MapKawaPostTests
                     app.MapKawaReDoc();
                     app.UseEndpoints(endpoints =>
                     {
-                        endpoints.MapKawaPost<ConventionalCreateUser>("/users");
+                        if (grouped) endpoints.MapGroup("/api").MapKawaPost<ConventionalCreateUser>("/users");
+                        else endpoints.MapKawaPost<ConventionalCreateUser>("/users");
+                        if (futureErrors) endpoints.MapKawaPost<FutureErrorUseCase>("/future");
+                        if (includeLegacyMetadata)
+                            endpoints.MapGet("/legacy", () => "ok").WithMetadata(
+                                KawaUseCaseCatalog.FromUseCaseType(typeof(ConventionalCreateUser)) with
+                                {
+                                    Transports = legacyTransport is null ? null :
+                                        [new(legacyTransport) { Protocol = "protobuf", Service = "Legacy", Operation = "Send" }],
+                                });
                         endpoints.MapKawaApiCatalog();
                         endpoints.MapKawaOpenApi();
                     });
