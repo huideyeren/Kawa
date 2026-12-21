@@ -30,6 +30,20 @@ public sealed class KawaUseCaseResolverTests
         Assert.Throws<InvalidOperationException>(() => Kawa.Core.KawaUseCaseResolver.Resolve<Send, IUseCase<string,string>>(new Provider(null, [new Other()])));
     }
 
+    /// <summary>A provider with no concrete or enumerable contract registration must fail explicitly.</summary>
+    [Fact]
+    public void Resolve_RejectsCompletelyUnregisteredContract()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            Kawa.Core.KawaUseCaseResolver.Resolve<Send, IUseCase<string, string>>(new EmptyProvider()));
+        Assert.Contains(typeof(Send).FullName!, error.Message);
+    }
+
+    private sealed class EmptyProvider : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => null;
+    }
+
     private sealed class Provider(Send? concrete, IUseCase<string,string>[] registrations) : IServiceProvider
     {
         public object? GetService(Type serviceType) => serviceType == typeof(Send) ? concrete : registrations;

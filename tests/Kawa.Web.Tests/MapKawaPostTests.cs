@@ -382,7 +382,32 @@ public sealed class MapKawaPostTests
     private sealed record FutureErrorRequest(string Message);
     private sealed record FutureErrorResponse(string Message);
 
-    private static async Task<IHost> StartOpenApiHostAsync(bool includeRpc = false, bool grouped = false, bool futureErrors = false)
+    /// <summary>Legacy endpoint metadata may omit transport bindings or declare a non-HTTP binding.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("grpc")]
+    public async Task ApiCatalog_PreservesLegacyEndpointBindings(string? transport)
+    {
+        using var host = await StartOpenApiHostAsync(includeLegacyMetadata: true, legacyTransport: transport);
+        using var client = host.GetTestClient();
+        using var document = await JsonDocument.ParseAsync(await client.GetStreamAsync(KawaOpenApiDefaults.ApiCatalogPattern));
+        var entry = Assert.Single(document.RootElement.GetProperty("useCases").EnumerateArray());
+        var bindings = entry.GetProperty("transports").EnumerateArray().ToArray();
+        var http = Assert.Single(bindings, item => item.GetProperty("kind").GetString() == "http");
+        Assert.Equal("/users", http.GetProperty("route").GetString());
+        if (transport is null) Assert.Single(bindings);
+        else
+        {
+            Assert.Equal(2, bindings.Length);
+            var rpc = Assert.Single(bindings, item => item.GetProperty("kind").GetString() == "grpc");
+            Assert.Equal("Legacy", rpc.GetProperty("service").GetString());
+            Assert.Equal("protobuf", rpc.GetProperty("protocol").GetString());
+            Assert.False(rpc.TryGetProperty("route", out _));
+        }
+    }
+
+    private static async Task<IHost> StartOpenApiHostAsync(bool includeRpc = false, bool grouped = false, bool futureErrors = false,
+        bool includeLegacyMetadata = false, string? legacyTransport = null)
     {
         return await new HostBuilder()
             .ConfigureWebHost(webHost =>
@@ -414,6 +439,13 @@ public sealed class MapKawaPostTests
                         if (grouped) endpoints.MapGroup("/api").MapKawaPost<ConventionalCreateUser>("/users");
                         else endpoints.MapKawaPost<ConventionalCreateUser>("/users");
                         if (futureErrors) endpoints.MapKawaPost<FutureErrorUseCase>("/future");
+                        if (includeLegacyMetadata)
+                            endpoints.MapGet("/legacy", () => "ok").WithMetadata(
+                                KawaUseCaseCatalog.FromUseCaseType(typeof(ConventionalCreateUser)) with
+                                {
+                                    Transports = legacyTransport is null ? null :
+                                        [new(legacyTransport) { Protocol = "protobuf", Service = "Legacy", Operation = "Send" }],
+                                });
                         endpoints.MapKawaApiCatalog();
                         endpoints.MapKawaOpenApi();
                     });

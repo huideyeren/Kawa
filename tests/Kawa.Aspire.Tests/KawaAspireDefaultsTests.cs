@@ -18,10 +18,11 @@ namespace Kawa.Aspire.Tests;
 public sealed class KawaAspireDefaultsTests
 {
     [Theory]
+    [InlineData(null)]
     [InlineData("grpc")]
     [InlineData("http/protobuf")]
     [InlineData("")]
-    public void OtlpConfiguration_BuildsProvidersAndDefaultsRemainIdempotent(string protocol)
+    public void OtlpConfiguration_BuildsProvidersAndDefaultsRemainIdempotent(string? protocol)
     {
         var configuration = new Microsoft.Extensions.Configuration.ConfigurationManager();
         configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://localhost:4317";

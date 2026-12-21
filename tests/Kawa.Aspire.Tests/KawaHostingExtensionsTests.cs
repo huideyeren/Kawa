@@ -56,6 +56,17 @@ public sealed class KawaHostingExtensionsTests
         Assert.Contains(cli.Resource.Annotations.OfType<WaitAnnotation>(), wait => wait.Resource == service.Resource);
     }
 
+    [Fact]
+    public async Task CliProject_WithoutArguments_HasNoSyntheticCommandLineTokens()
+    {
+        var builder = CreateBuilder();
+        var cli = builder.AddKawaCliProject("client", ProjectPath("Kawa.Sample.VB"));
+        var arguments = new List<object>();
+        foreach (var callback in cli.Resource.Annotations.OfType<CommandLineArgsCallbackAnnotation>())
+            await callback.Callback(new CommandLineArgsCallbackContext(arguments));
+        Assert.Empty(arguments);
+    }
+
     private static string ProjectPath(string name)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

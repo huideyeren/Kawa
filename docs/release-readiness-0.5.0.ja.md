@@ -131,3 +131,11 @@ dotnetup dotnet test Kawa.sln --no-restore --disable-build-servers -m:1 -p:UseSh
 ## Codecov 判定基準の変更（2026-12-21）
 
 ユーザー指示により project・patch の target をともに **95%** に変更。`threshold: 0%` は維持し、95% 未満の低下を追加許容する設定にはしていない。先の100%未達の記載は変更前の基準に関する記録。ローカル実行行97.74%とCodecovの判定方式は異なるため、95%基準での成否はpush後のCI/Codecovで確認する。
+
+## 95% 基準に対する追加検証（2026-12-21）
+
+コミット `3eaa897` の CI は .NET 10／11 とも成功。Codecov project は **95.83%** で通過したが、patch は **94.98%** で95%に届かなかった。
+
+DI が完全未登録の場合、CLI プロジェクトの引数省略、OTLP プロトコル未指定、Catalog の transport 未指定／非HTTP metadata の計5ケースを追加。製品コードと95%の設定は変更していない。通常 VSTest＋coverlet.collector でテンプレート smoke を含む **226ケースが成功（失敗・スキップ0）**。変更した3テストプロジェクトのビルドも警告・エラー0。
+
+ローカルレポートで resolver の未登録判定と Aspire Hosting の引数省略分岐が100%になったことを確認。OTLPとCatalogの分岐も改善した。実行行の参考集計は1817/1859のままだが、今回改善したのは部分実行行の分岐であり、この行集計には表れない。8レポートを `artifacts/coverage/2026-12-21-followup/vstest/` に保存。Codecov patch の最終判定はコミット・push後に確認する。
